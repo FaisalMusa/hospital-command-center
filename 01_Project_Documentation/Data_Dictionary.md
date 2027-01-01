@@ -1157,3 +1157,87 @@ The current 37-table design does not yet contain a PurchaseOrderLines table. Thi
 - Supplier performance.
 - Purchase order fulfilment.
 - Goods receipt performance.
+
+
+# BATCH 6: MANAGEMENT
+
+## 36. APPOINTMENTS
+
+**Purpose:** Records scheduled patient visits and appointments.
+
+**Grain:** One row per scheduled appointment.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| appointment_id | VARCHAR(15) | PK | No | Unique appointment identifier |
+| patient_id | VARCHAR(12) | FK | No | Patient scheduled to attend |
+| department_id | VARCHAR(10) | FK | No | Department responsible |
+| assigned_staff_id | VARCHAR(10) | FK | Yes | Assigned clinician or staff member |
+| appointment_datetime | DATETIME2(0) | | No | Scheduled date and time |
+| appointment_type | VARCHAR(30) | | No | Initial consultation, follow-up or procedure |
+| appointment_status | VARCHAR(20) | | No | Scheduled, attended, cancelled or no-show |
+| encounter_id | VARCHAR(15) | FK | Yes | Encounter created when patient attends |
+
+**Relationships:**
+- patient_id references Patients.patient_id.
+- department_id references Departments.department_id.
+- assigned_staff_id references Staff.staff_id.
+- encounter_id references Encounters.encounter_id.
+
+**Rules:**
+- Every appointment must reference a valid patient and department.
+- Cancelled and no-show appointments must be retained.
+- An attended appointment may be linked to an encounter.
+- An appointment is not automatically an encounter.
+- Appointment time must not be confused with actual patient arrival time.
+
+---
+
+## 37. DEPARTMENT TARGETS
+
+**Purpose:** Stores operational and financial performance targets for hospital departments.
+
+**Grain:** One row per department, KPI and reporting period.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| target_id | VARCHAR(15) | PK | No | Unique target identifier |
+| department_id | VARCHAR(10) | FK | No | Department responsible |
+| kpi_name | VARCHAR(100) | | No | Performance indicator |
+| target_value | DECIMAL(14,2) | | No | Target numerical value |
+| target_unit | VARCHAR(30) | | No | Minutes, percentage, NGN, count, etc. |
+| reporting_period_start | DATE | | No | Beginning of target period |
+| reporting_period_end | DATE | | No | End of target period |
+| target_direction | VARCHAR(20) | | No | Higher is better or lower is better |
+
+**Relationship:**
+- department_id references Departments.department_id.
+
+**Rules:**
+- Every target must reference a valid department.
+- Reporting period end cannot precede reporting period start.
+- Target values must be appropriate for their KPI and unit.
+- The same KPI may have different targets across departments or periods.
+- Performance must be evaluated using the correct direction of improvement.
+
+**Examples:**
+
+| Department | KPI | Target | Unit | Direction |
+|---|---|---:|---|---|
+| OPD | Average waiting time | 30 | Minutes | Lower is better |
+| Laboratory | Average turnaround time | 120 | Minutes | Lower is better |
+| Pharmacy | Stock availability | 95 | Percentage | Higher is better |
+| Inpatient | Bed occupancy | 75 | Percentage | Higher is better |
+
+---
+
+## Batch 6 Completion
+
+**Tables documented:** 37 of 37.
+
+**Key analytical opportunities:**
+- Appointment attendance rate.
+- No-show rate.
+- Appointment-to-encounter conversion.
+- Department performance against targets.
+- KPI trends over reporting periods.
