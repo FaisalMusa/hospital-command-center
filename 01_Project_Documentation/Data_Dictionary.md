@@ -932,3 +932,228 @@ An approved claim that has not been paid remains an outstanding reimbursement ob
 - Outstanding approved claims.
 - Claims processing time.
 - Reimbursement performance by payer.
+
+
+# BATCH 5: PHARMACY AND PROCUREMENT
+
+## 29. DRUGS
+
+**Purpose:** Stores the hospital's medication catalogue.
+
+**Grain:** One row per medication product.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| drug_id | VARCHAR(12) | PK | No | Unique medication identifier |
+| drug_name | VARCHAR(120) | | No | Generic or product name |
+| brand_name | VARCHAR(120) | | Yes | Brand name |
+| dosage_form | VARCHAR(40) | | No | Tablet, capsule, injection, syrup, etc. |
+| strength | VARCHAR(40) | | No | Medication strength |
+| unit_of_measure | VARCHAR(30) | | No | Tablet, pack, bottle, vial, etc. |
+| drug_category | VARCHAR(60) | | No | Therapeutic or inventory category |
+| reorder_level | DECIMAL(12,2) | | No | Stock threshold for replenishment |
+| is_active | BIT | | No | Whether medication is currently stocked |
+
+**Rules:**
+- drug_id must be unique.
+- reorder_level cannot be negative.
+- Medication names and strengths must be consistently represented.
+- Discontinued products must retain their historical transaction records.
+
+---
+
+## 30. MEDICATION ORDERS
+
+**Purpose:** Records medication prescriptions or orders made for patients.
+
+**Grain:** One row per medication order line.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| medication_order_id | VARCHAR(15) | PK | No | Unique medication order |
+| encounter_id | VARCHAR(15) | FK | No | Associated encounter |
+| drug_id | VARCHAR(12) | FK | No | Medication prescribed |
+| prescribing_staff_id | VARCHAR(10) | FK | No | Prescribing clinician |
+| order_datetime | DATETIME2(0) | | No | Order date and time |
+| prescribed_quantity | DECIMAL(12,2) | | No | Quantity prescribed |
+| dosage_instruction | VARCHAR(150) | | Yes | Synthetic dosage instruction |
+| order_status | VARCHAR(20) | | No | Active, completed, cancelled or discontinued |
+
+**Relationships:**
+- encounter_id references Encounters.encounter_id.
+- drug_id references Drugs.drug_id.
+- prescribing_staff_id references Staff.staff_id.
+
+**Rules:**
+- Prescribed quantity must be greater than zero.
+- Medication orders must reference valid drugs and encounters.
+- Cancelled orders must not count as completed dispensing.
+- One medication order may result in multiple dispensing transactions where partial dispensing is permitted.
+
+---
+
+## 31. DISPENSING
+
+**Purpose:** Records medication quantities actually supplied to patients.
+
+**Grain:** One row per medication dispensing transaction.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| dispensing_id | VARCHAR(15) | PK | No | Unique dispensing identifier |
+| medication_order_id | VARCHAR(15) | FK | No | Associated medication order |
+| drug_id | VARCHAR(12) | FK | No | Medication supplied |
+| dispensing_staff_id | VARCHAR(10) | FK | No | Staff member dispensing medication |
+| dispensing_datetime | DATETIME2(0) | | No | Dispensing date and time |
+| quantity_dispensed | DECIMAL(12,2) | | No | Actual quantity supplied |
+| dispensing_status | VARCHAR(20) | | No | Completed, partial, reversed or cancelled |
+| unit_selling_price | DECIMAL(12,2) | | No | Selling price per unit in NGN |
+
+**Relationships:**
+- medication_order_id references MedicationOrders.medication_order_id.
+- drug_id references Drugs.drug_id.
+- dispensing_staff_id references Staff.staff_id.
+
+**Rules:**
+- Dispensed quantity must be greater than zero for completed transactions.
+- Dispensing drug must match the drug on the medication order.
+- Total completed quantity dispensed must not exceed the valid prescribed quantity unless a documented correction exists.
+- Reversed dispensing transactions must remain traceable.
+- A completed dispensing transaction should create the appropriate inventory stock-out movement.
+- Dispensing is not automatically equivalent to successful payment.
+
+---
+
+## 32. INVENTORY TRANSACTIONS
+
+**Purpose:** Records all medication stock movements.
+
+**Grain:** One row per inventory movement event.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| inventory_transaction_id | VARCHAR(15) | PK | No | Unique inventory movement |
+| drug_id | VARCHAR(12) | FK | No | Medication involved |
+| transaction_datetime | DATETIME2(0) | | No | Movement date and time |
+| transaction_type | VARCHAR(30) | | No | Purchase receipt, dispensing, adjustment, return or transfer |
+| quantity_change | DECIMAL(12,2) | | No | Signed quantity change |
+| unit_cost | DECIMAL(12,2) | | Yes | Unit acquisition cost in NGN |
+| reference_type | VARCHAR(40) | | Yes | Related business transaction |
+| reference_id | VARCHAR(15) | | Yes | Related transaction identifier |
+| transaction_status | VARCHAR(20) | | No | Posted, reversed or pending |
+
+**Relationship:**
+- drug_id references Drugs.drug_id.
+
+**Rules:**
+- Every movement must reference a valid drug.
+- Positive quantity_change represents stock entering inventory.
+- Negative quantity_change represents stock leaving inventory.
+- Zero-quantity transactions require a documented reason.
+- Reversed transactions must remain traceable.
+- Posted transactions contribute to stock balances.
+- Current stock is calculated from opening stock plus valid posted movements.
+- Purchase receipts and dispensing transactions must be traceable to their source events.
+
+**Important limitation:** This initial table does not separately model drug batches and expiry dates. We will document that limitation and decide whether batch-level inventory is required during architecture validation.
+
+---
+
+## 33. SUPPLIERS
+
+**Purpose:** Stores organisations supplying medicines and other hospital materials.
+
+**Grain:** One row per supplier.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| supplier_id | VARCHAR(12) | PK | No | Unique supplier identifier |
+| supplier_name | VARCHAR(120) | | No | Supplier organisation |
+| supplier_category | VARCHAR(50) | | No | Pharmaceutical, medical equipment, consumables, etc. |
+| contact_person | VARCHAR(100) | | Yes | Synthetic contact person |
+| contact_phone | VARCHAR(30) | | Yes | Synthetic phone number |
+| contact_email | VARCHAR(120) | | Yes | Synthetic email |
+| supplier_status | VARCHAR(20) | | No | Active, inactive or suspended |
+
+**Rules:**
+- supplier_id must be unique.
+- Supplier records must be retained for historical procurement analysis.
+- All supplier contact details must be synthetic.
+
+---
+
+## 34. PURCHASE ORDERS
+
+**Purpose:** Records purchase requests formally issued to suppliers.
+
+**Grain:** One row per purchase order.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| purchase_order_id | VARCHAR(15) | PK | No | Unique purchase order |
+| supplier_id | VARCHAR(12) | FK | No | Selected supplier |
+| ordered_by_staff_id | VARCHAR(10) | FK | No | Staff member initiating order |
+| department_id | VARCHAR(10) | FK | No | Requesting department |
+| order_datetime | DATETIME2(0) | | No | Purchase order date |
+| expected_delivery_date | DATE | | Yes | Expected delivery |
+| purchase_order_status | VARCHAR(20) | | No | Draft, approved, sent, partially received, completed or cancelled |
+| total_order_amount | DECIMAL(14,2) | | No | Total order value in NGN |
+
+**Relationships:**
+- supplier_id references Suppliers.supplier_id.
+- ordered_by_staff_id references Staff.staff_id.
+- department_id references Departments.department_id.
+
+**Rules:**
+- Every purchase order must reference a valid supplier.
+- Order amount cannot be negative.
+- A purchase order may be partially received through multiple goods receipts.
+- A cancelled order must remain in the database for audit purposes.
+
+---
+
+## 35. GOODS RECEIPTS
+
+**Purpose:** Records materials physically received against purchase orders.
+
+**Grain:** One row per goods-receipt event.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| goods_receipt_id | VARCHAR(15) | PK | No | Unique receipt identifier |
+| purchase_order_id | VARCHAR(15) | FK | No | Related purchase order |
+| received_by_staff_id | VARCHAR(10) | FK | No | Staff member receiving goods |
+| receipt_datetime | DATETIME2(0) | | No | Actual receipt time |
+| receipt_status | VARCHAR(20) | | No | Accepted, partially accepted or rejected |
+| receipt_notes | VARCHAR(250) | | Yes | Short receiving note |
+
+**Relationships:**
+- purchase_order_id references PurchaseOrders.purchase_order_id.
+- received_by_staff_id references Staff.staff_id.
+
+**Rules:**
+- Every goods receipt must reference a valid purchase order.
+- A purchase order may have multiple goods receipts.
+- Goods receipt does not automatically mean every ordered item was accepted.
+- Accepted quantities must be reconciled against the relevant purchase order lines.
+
+**Implementation note:**
+
+The current 37-table design does not yet contain a PurchaseOrderLines table. This will be assessed during architecture validation because a purchase order can contain multiple products, and each product can have a different quantity and price.
+
+---
+
+## Batch 5 Completion
+
+**Tables documented:** 35 of 37.
+
+**Key analytical opportunities:**
+- Medication dispensing volume.
+- Prescription fulfilment rate.
+- Pharmacy stock balance.
+- Stockout frequency.
+- Inventory adjustments and losses.
+- Procurement spending.
+- Supplier performance.
+- Purchase order fulfilment.
+- Goods receipt performance.
