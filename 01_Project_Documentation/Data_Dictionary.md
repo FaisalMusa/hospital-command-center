@@ -280,3 +280,247 @@
 **Tables documented:** 10 of 37.
 
 **Next batch:** Services, tariffs, service orders, service executions, laboratory and radiology workflows.
+
+
+# BATCH 2: SERVICES AND DIAGNOSTICS
+
+## 11. SERVICES
+
+**Purpose:** Master catalogue of services offered by the hospital.
+
+**Grain:** One row per service.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| service_id | VARCHAR(12) | PK | No | Unique service identifier |
+| service_name | VARCHAR(120) | | No | Service description |
+| service_category | VARCHAR(50) | | No | Consultation, laboratory, radiology, procedure, etc. |
+| department_id | VARCHAR(10) | FK | No | Department responsible for service |
+| is_billable | BIT | | No | Whether service is normally chargeable |
+| is_active | BIT | | No | Whether service is currently offered |
+
+**Relationship:**
+- department_id references Departments.department_id.
+
+**Rules:**
+- service_id must be unique.
+- A service must belong to a valid department.
+- Non-billable services must not automatically generate patient charges.
+- Retired services must retain their historical records.
+
+---
+
+## 12. TARIFFS
+
+**Purpose:** Stores the prices applicable to services for different payer arrangements.
+
+**Grain:** One row per service, payer and effective pricing period.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| tariff_id | VARCHAR(15) | PK | No | Unique tariff identifier |
+| service_id | VARCHAR(12) | FK | No | Service being priced |
+| payer_id | VARCHAR(10) | FK | No | Applicable payer |
+| tariff_amount | DECIMAL(12,2) | | No | Applicable service price in NGN |
+| effective_start_date | DATE | | No | Date tariff becomes effective |
+| effective_end_date | DATE | | Yes | Date tariff expires |
+| is_active | BIT | | No | Current tariff status |
+
+**Relationships:**
+- service_id references Services.service_id.
+- payer_id references Payers.payer_id.
+
+**Rules:**
+- tariff_amount must be greater than or equal to zero.
+- Effective end date cannot precede effective start date.
+- Tariff periods for the same service and payer must not overlap.
+- Historical tariff records must never be overwritten merely because prices change.
+- The applicable tariff must be determined using the service date and payer arrangement.
+
+---
+
+## 13. SERVICE ORDERS
+
+**Purpose:** Records services requested for patients during encounters.
+
+**Grain:** One row per service order.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| service_order_id | VARCHAR(15) | PK | No | Unique service order identifier |
+| encounter_id | VARCHAR(15) | FK | No | Associated encounter |
+| service_id | VARCHAR(12) | FK | No | Requested service |
+| ordering_staff_id | VARCHAR(10) | FK | No | Staff member requesting service |
+| ordering_department_id | VARCHAR(10) | FK | No | Department placing order |
+| order_datetime | DATETIME2(0) | | No | Time order was created |
+| order_priority | VARCHAR(20) | | No | Routine, urgent or emergency |
+| order_status | VARCHAR(20) | | No | Pending, completed, cancelled or rejected |
+
+**Relationships:**
+- encounter_id references Encounters.encounter_id.
+- service_id references Services.service_id.
+- ordering_staff_id references Staff.staff_id.
+- ordering_department_id references Departments.department_id.
+
+**Rules:**
+- Every order must reference a valid encounter and service.
+- Cancelled orders must not be treated as completed services.
+- One order may have multiple execution records where the service design permits it.
+
+---
+
+## 14. SERVICE EXECUTIONS
+
+**Purpose:** Records services actually performed by hospital personnel.
+
+**Grain:** One row per service execution event.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| execution_id | VARCHAR(15) | PK | No | Unique execution identifier |
+| service_order_id | VARCHAR(15) | FK | No | Associated service order |
+| performing_staff_id | VARCHAR(10) | FK | Yes | Staff member performing service |
+| performing_department_id | VARCHAR(10) | FK | No | Department performing service |
+| execution_start | DATETIME2(0) | | No | Execution start time |
+| execution_end | DATETIME2(0) | | Yes | Execution completion time |
+| execution_status | VARCHAR(20) | | No | Completed, partial, cancelled or failed |
+| execution_notes | VARCHAR(250) | | Yes | Short operational note |
+
+**Relationships:**
+- service_order_id references ServiceOrders.service_order_id.
+- performing_staff_id references Staff.staff_id.
+- performing_department_id references Departments.department_id.
+
+**Rules:**
+- Execution must be linked to an existing order.
+- Execution end cannot precede execution start.
+- Only completed executions qualify for completed-service analysis.
+- Partial, cancelled and failed executions must retain their statuses.
+- An execution is not automatically equivalent to an invoice line. Billing rules and service-to-charge mapping must be applied.
+
+---
+
+## 15. LABORATORY ORDERS
+
+**Purpose:** Records laboratory investigations requested for patients.
+
+**Grain:** One row per laboratory order.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| lab_order_id | VARCHAR(15) | PK | No | Unique laboratory order |
+| service_order_id | VARCHAR(15) | FK | No | Associated service order |
+| specimen_type | VARCHAR(50) | | No | Blood, urine, stool, etc. |
+| specimen_collection_datetime | DATETIME2(0) | | Yes | Specimen collection time |
+| specimen_received_datetime | DATETIME2(0) | | Yes | Laboratory receipt time |
+| lab_order_status | VARCHAR(20) | | No | Ordered, collected, received, completed or cancelled |
+
+**Relationship:**
+- service_order_id references ServiceOrders.service_order_id.
+
+**Rules:**
+- Laboratory order must reference a valid service order.
+- Collection and receipt timestamps must follow logical chronology.
+- Not every order necessarily results in a valid specimen or completed test.
+- Cancelled orders must be excluded from completed-test turnaround calculations.
+
+---
+
+## 16. LABORATORY RESULTS
+
+**Purpose:** Stores laboratory findings and result release information.
+
+**Grain:** One row per reported laboratory result.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| lab_result_id | VARCHAR(15) | PK | No | Unique laboratory result |
+| lab_order_id | VARCHAR(15) | FK | No | Associated laboratory order |
+| result_value | VARCHAR(100) | | Yes | Reported result |
+| result_unit | VARCHAR(30) | | Yes | Measurement unit |
+| reference_range | VARCHAR(60) | | Yes | Applicable reference range |
+| result_status | VARCHAR(20) | | No | Preliminary, final, corrected or cancelled |
+| verified_by_staff_id | VARCHAR(10) | FK | Yes | Staff member verifying result |
+| result_release_datetime | DATETIME2(0) | | Yes | Time result was released |
+
+**Relationships:**
+- lab_order_id references LaboratoryOrders.lab_order_id.
+- verified_by_staff_id references Staff.staff_id.
+
+**Rules:**
+- Results must be linked to valid laboratory orders.
+- Corrected results must retain an audit trail in the implemented data design.
+- Final result release time cannot precede specimen collection.
+- Laboratory turnaround time will initially be calculated as:
+
+  Result release datetime - Specimen collection datetime.
+
+- Only eligible completed tests with valid timestamps will enter the KPI calculation.
+
+---
+
+## 17. RADIOLOGY ORDERS
+
+**Purpose:** Records radiological investigations requested for patients.
+
+**Grain:** One row per radiology order.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| radiology_order_id | VARCHAR(15) | PK | No | Unique radiology order |
+| service_order_id | VARCHAR(15) | FK | No | Associated service order |
+| modality | VARCHAR(40) | | No | X-ray, ultrasound, CT, MRI, etc. |
+| body_region | VARCHAR(60) | | Yes | Anatomical region examined |
+| scheduled_datetime | DATETIME2(0) | | Yes | Scheduled investigation time |
+| procedure_datetime | DATETIME2(0) | | Yes | Actual investigation time |
+| radiology_order_status | VARCHAR(20) | | No | Ordered, scheduled, completed or cancelled |
+
+**Relationship:**
+- service_order_id references ServiceOrders.service_order_id.
+
+**Rules:**
+- Radiology orders must reference valid service orders.
+- Procedure time must not precede the order time.
+- Cancelled orders must not count as completed investigations.
+
+---
+
+## 18. RADIOLOGY RESULTS
+
+**Purpose:** Records radiology reporting and result release.
+
+**Grain:** One row per radiology report.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| radiology_result_id | VARCHAR(15) | PK | No | Unique radiology result |
+| radiology_order_id | VARCHAR(15) | FK | No | Associated radiology order |
+| reporting_staff_id | VARCHAR(10) | FK | Yes | Reporting radiologist |
+| report_summary | VARCHAR(500) | | Yes | Synthetic report summary |
+| report_status | VARCHAR(20) | | No | Preliminary, final, corrected or cancelled |
+| report_datetime | DATETIME2(0) | | Yes | Time report was completed |
+| result_release_datetime | DATETIME2(0) | | Yes | Time report was released |
+
+**Relationships:**
+- radiology_order_id references RadiologyOrders.radiology_order_id.
+- reporting_staff_id references Staff.staff_id.
+
+**Rules:**
+- Each report must reference a valid radiology order.
+- Report release cannot precede the actual procedure.
+- Corrected reports must preserve their audit history.
+- Reporting turnaround time can be measured using procedure datetime and result release datetime.
+
+---
+
+## Batch 2 Completion
+
+**Tables documented:** 18 of 37.
+
+**Key analytical opportunities:**
+- Ordered versus completed services.
+- Completed services versus invoice lines.
+- Laboratory turnaround time.
+- Radiology reporting turnaround time.
+- Service volumes by department.
+- Service performance by payer.
