@@ -524,3 +524,202 @@
 - Radiology reporting turnaround time.
 - Service volumes by department.
 - Service performance by payer.
+
+
+
+# BATCH 3: FINANCE AND REVENUE CYCLE
+
+## 19. INVOICES
+
+**Purpose:** Stores financial invoices issued to patients, HMOs or corporate payers.
+
+**Grain:** One row per invoice.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| invoice_id | VARCHAR(15) | PK | No | Unique invoice identifier |
+| encounter_id | VARCHAR(15) | FK | No | Associated hospital encounter |
+| patient_id | VARCHAR(12) | FK | No | Patient being billed |
+| payer_id | VARCHAR(10) | FK | No | Responsible payer |
+| invoice_date | DATETIME2(0) | | No | Date and time invoice was issued |
+| invoice_type | VARCHAR(30) | | No | Patient, HMO or corporate |
+| invoice_status | VARCHAR(20) | | No | Draft, issued, partially paid, paid, voided |
+| gross_amount | DECIMAL(14,2) | | No | Total before discounts and adjustments |
+| discount_amount | DECIMAL(14,2) | | No | Total discounts |
+| adjustment_amount | DECIMAL(14,2) | | No | Net signed adjustments excluding payments |
+| net_amount | DECIMAL(14,2) | | No | Final invoiced amount after discounts and adjustments |
+
+**Relationships:**
+- encounter_id references Encounters.encounter_id.
+- patient_id references Patients.patient_id.
+- payer_id references Payers.payer_id.
+
+**Financial rules:**
+
+Net invoice amount:
+
+`gross_amount - discount_amount + adjustment_amount`
+
+- gross_amount must be non-negative.
+- discount_amount must be non-negative.
+- The net amount must be reconciled to the invoice lines and approved adjustments.
+- Payments must not be stored as invoice adjustments.
+- Voided invoices must be retained for auditability.
+- An invoice must have at least one invoice line before being issued.
+
+---
+
+## 20. INVOICE LINES
+
+**Purpose:** Records the individual services, products or charges making up an invoice.
+
+**Grain:** One row per invoice charge line.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| invoice_line_id | VARCHAR(15) | PK | No | Unique invoice line |
+| invoice_id | VARCHAR(15) | FK | No | Parent invoice |
+| service_id | VARCHAR(12) | FK | Yes | Associated hospital service |
+| execution_id | VARCHAR(15) | FK | Yes | Associated service execution |
+| line_description | VARCHAR(150) | | No | Description of charge |
+| quantity | DECIMAL(10,2) | | No | Quantity billed |
+| unit_price | DECIMAL(12,2) | | No | Price per unit |
+| line_discount | DECIMAL(12,2) | | No | Discount on line |
+| line_amount | DECIMAL(14,2) | | No | Final charge amount |
+| line_status | VARCHAR(20) | | No | Active, reversed or adjusted |
+
+**Relationships:**
+- invoice_id references Invoices.invoice_id.
+- service_id references Services.service_id.
+- execution_id references ServiceExecutions.execution_id.
+
+**Rules:**
+- Each invoice line belongs to one invoice.
+- Quantity must be greater than zero.
+- Unit price and line discount must be non-negative.
+- Line amount must reconcile with quantity, unit price and discount, subject to the defined adjustment rules.
+- Service-related charges should be traceable to the corresponding service execution where applicable.
+- A service execution may generate multiple invoice lines if the approved billing structure requires it.
+- Non-service charges may have no execution_id.
+
+**Important:** A completed service without a corresponding invoice line is a potential billing exception, not automatic proof of revenue loss.
+
+---
+
+## 21. PAYMENTS
+
+**Purpose:** Records actual payments received by the hospital.
+
+**Grain:** One row per payment transaction.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| payment_id | VARCHAR(15) | PK | No | Unique payment identifier |
+| patient_id | VARCHAR(12) | FK | No | Patient associated with payment |
+| payer_id | VARCHAR(10) | FK | No | Party making payment |
+| payment_datetime | DATETIME2(0) | | No | Time payment was received |
+| payment_method | VARCHAR(30) | | No | Cash, POS, bank transfer, etc. |
+| payment_amount | DECIMAL(14,2) | | No | Amount received in NGN |
+| payment_status | VARCHAR(20) | | No | Successful, pending, failed or reversed |
+| transaction_reference | VARCHAR(80) | | Yes | External transaction reference |
+| received_by_staff_id | VARCHAR(10) | FK | Yes | Staff member recording payment |
+
+**Relationships:**
+- patient_id references Patients.patient_id.
+- payer_id references Payers.payer_id.
+- received_by_staff_id references Staff.staff_id.
+
+**Rules:**
+- Payment amount must be greater than zero.
+- Only successful payments qualify as cash collected.
+- Failed, pending and reversed transactions must not count as successful collections.
+- Transaction references should be unique when provided by the payment channel.
+- Payments must be allocated to invoices using PaymentAllocations.
+- A payment must not be counted multiple times when allocated across multiple invoices.
+
+---
+
+## 22. PAYMENT ALLOCATIONS
+
+**Purpose:** Links payments to the invoices they settle.
+
+**Grain:** One row per payment-to-invoice allocation.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| allocation_id | VARCHAR(15) | PK | No | Unique allocation identifier |
+| payment_id | VARCHAR(15) | FK | No | Payment being allocated |
+| invoice_id | VARCHAR(15) | FK | No | Invoice receiving payment |
+| allocated_amount | DECIMAL(14,2) | | No | Amount allocated to invoice |
+| allocation_datetime | DATETIME2(0) | | No | Date and time of allocation |
+| allocation_status | VARCHAR(20) | | No | Active, reversed or adjusted |
+
+**Relationships:**
+- payment_id references Payments.payment_id.
+- invoice_id references Invoices.invoice_id.
+
+**Rules:**
+- One payment can be allocated across multiple invoices.
+- One invoice can receive allocations from multiple payments.
+- Allocated amounts must be greater than zero.
+- Total active allocations cannot exceed the successful payment amount.
+- Allocations against an invoice must not exceed its eligible outstanding balance, subject to approved credits and adjustments.
+- Reversed allocations must remain traceable.
+- Only active allocations from successful payments count towards invoice settlement.
+
+---
+
+## 23. FINANCIAL RECONCILIATION LOGIC
+
+The following rules govern financial calculations.
+
+### A. Gross billed charges
+
+Sum of valid invoice-line charges before discounts and adjustments.
+
+### B. Net billed revenue
+
+Sum of issued, valid invoice amounts after discounts and adjustments.
+
+### C. Cash collected
+
+Sum of successful payment transactions, counted once per payment.
+
+### D. Allocated collections
+
+Sum of active payment allocations linked to successful payments.
+
+### E. Outstanding receivables
+
+For each valid invoice:
+
+Net invoice amount - active allocated payments - applicable credits or settlements.
+
+The final receivables calculation must exclude voided invoices and account for approved write-offs and other adjustments.
+
+### F. Potential unbilled services
+
+Identify completed billable service executions that do not have an appropriate active invoice line.
+
+These exceptions must be investigated before being classified as actual financial leakage.
+
+### G. Important distinction
+
+**Cash collected is not the same as allocated collections.**
+
+A successful payment may be received but not yet allocated to an invoice. It is still cash received, but its settlement status must be investigated.
+
+---
+
+## Batch 3 Completion
+
+**Tables documented:** 22 of 37.
+
+**Key analytical opportunities:**
+- Gross and net billed revenue.
+- Cash collection performance.
+- Outstanding receivables.
+- Unallocated payments.
+- Invoice settlement rates.
+- Potential unbilled service exceptions.
+- Revenue performance by payer and department.
