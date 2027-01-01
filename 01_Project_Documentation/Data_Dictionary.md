@@ -1241,3 +1241,137 @@ The current 37-table design does not yet contain a PurchaseOrderLines table. Thi
 - Appointment-to-encounter conversion.
 - Department performance against targets.
 - KPI trends over reporting periods.
+
+
+## 38. PurchaseOrderLines
+
+**Purpose:** Stores the individual products or drugs included in a purchase order.
+
+**Grain:** One row per item on a purchase order.
+
+| Column | Data Type | Key | Nullable | Description |
+|---|---|---|---|---|
+| purchase_order_line_id | BIGINT | PK | No | Unique purchase order line identifier |
+| purchase_order_id | BIGINT | FK | No | References PurchaseOrders |
+| drug_id | BIGINT | FK | No | References Drugs |
+| quantity_ordered | DECIMAL(12,2) | | No | Quantity requested |
+| unit_cost | DECIMAL(12,2) | | No | Agreed purchase cost per unit |
+| line_total | DECIMAL(14,2) | | No | Quantity ordered multiplied by unit cost |
+
+**Relationships:** One PurchaseOrder can contain many PurchaseOrderLines. One Drug can appear on many purchase order lines.
+
+**Business rules:**
+- Quantity ordered must be greater than zero.
+- Unit cost cannot be negative.
+- `line_total = quantity_ordered × unit_cost`.
+- Purchase order header totals must reconcile with their line totals.
+
+---
+
+## 39. GoodsReceiptLines
+
+**Purpose:** Records the individual products and quantities received against purchase order lines.
+
+**Grain:** One row per item received within a goods receipt.
+
+| Column | Data Type | Key | Nullable | Description |
+|---|---|---|---|---|
+| goods_receipt_line_id | BIGINT | PK | No | Unique receipt line identifier |
+| goods_receipt_id | BIGINT | FK | No | References GoodsReceipts |
+| purchase_order_line_id | BIGINT | FK | No | References PurchaseOrderLines |
+| drug_batch_id | BIGINT | FK | Yes | References DrugBatches |
+| quantity_received | DECIMAL(12,2) | | No | Quantity physically received |
+| quantity_accepted | DECIMAL(12,2) | | No | Quantity accepted into inventory |
+| unit_cost | DECIMAL(12,2) | | No | Actual unit acquisition cost |
+| receipt_line_status | VARCHAR(30) | | No | Accepted, rejected or partially accepted |
+
+**Relationships:** One GoodsReceipt can contain many GoodsReceiptLines. One PurchaseOrderLine can be fulfilled through multiple receipt lines.
+
+**Business rules:**
+- Quantity received must be greater than zero.
+- Accepted quantity cannot exceed received quantity.
+- Cumulative accepted quantity must not exceed the ordered quantity unless an authorised over-receipt is recorded.
+- Accepted quantities should generate corresponding inventory transactions.
+- Rejected quantities must not increase available stock.
+
+---
+
+## 40. DrugBatches
+
+**Purpose:** Tracks individual batches of drugs for expiry monitoring and inventory traceability.
+
+**Grain:** One row per drug batch.
+
+| Column | Data Type | Key | Nullable | Description |
+|---|---|---|---|---|
+| drug_batch_id | BIGINT | PK | No | Unique drug batch identifier |
+| drug_id | BIGINT | FK | No | References Drugs |
+| batch_number | VARCHAR(100) | | No | Manufacturer's batch or lot number |
+| manufacture_date | DATE | | Yes | Manufacturing date |
+| expiry_date | DATE | | No | Expiry date |
+| date_received | DATE | | No | Date batch was received |
+| batch_status | VARCHAR(30) | | No | Active, quarantined, expired or recalled |
+
+**Relationships:** One Drug can have many DrugBatches. InventoryTransactions and Dispensing can reference a specific batch.
+
+**Business rules:**
+- Batch number must be unique for the relevant drug.
+- Expiry date must be later than manufacture date when manufacture date is available.
+- Expired, recalled or quarantined batches must not be dispensed.
+- Batch-level stock is calculated from posted inventory transactions, not manually maintained as an independent balance.
+
+---
+
+## 41. FinancialAdjustments
+
+**Purpose:** Records authorised financial changes made to invoices after their initial creation.
+
+**Grain:** One row per financial adjustment event.
+
+| Column | Data Type | Key | Nullable | Description |
+|---|---|---|---|---|
+| financial_adjustment_id | BIGINT | PK | No | Unique adjustment identifier |
+| invoice_id | BIGINT | FK | No | References Invoices |
+| invoice_line_id | BIGINT | FK | Yes | References InvoiceLines when adjustment relates to a specific line |
+| adjustment_type | VARCHAR(30) | | No | Credit note, write-off or debit adjustment |
+| adjustment_amount | DECIMAL(14,2) | | No | Positive amount of the adjustment |
+| adjustment_datetime | DATETIME2 | | No | Date and time adjustment was recorded |
+| reason | VARCHAR(255) | | No | Explanation for the adjustment |
+| adjustment_status | VARCHAR(30) | | No | Pending, approved, rejected or posted |
+| authorised_by_staff_id | BIGINT | FK | Yes | References Staff |
+
+**Relationships:** One Invoice can have many FinancialAdjustments. An adjustment may optionally relate to one InvoiceLine.
+
+**Business rules:**
+- Only posted adjustments affect financial reporting.
+- Credit notes and write-offs reduce the outstanding invoice balance.
+- Debit adjustments increase the outstanding invoice balance.
+- `Invoices.adjustment_amount` must reconcile with the signed total of posted adjustments.
+- An adjustment must have a documented reason and approval status.
+- A cash refund is not the same as an invoice adjustment; cash refunds are outside this initial model.
+
+---
+
+## 42. HMORemittances
+
+**Purpose:** Records settlement batches received from Health Maintenance Organisations.
+
+**Grain:** One row per HMO remittance batch.
+
+| Column | Data Type | Key | Nullable | Description |
+|---|---|---|---|---|
+| remittance_id | BIGINT | PK | No | Unique remittance identifier |
+| payer_id | BIGINT | FK | No | References Payers |
+| remittance_reference | VARCHAR(100) | | No | HMO-provided settlement reference |
+| remittance_datetime | DATETIME2 | | No | Date and time of remittance |
+| remittance_amount | DECIMAL(14,2) | | No | Total amount stated in the remittance |
+| remittance_status | VARCHAR(30) | | No | Pending, received, reconciled or disputed |
+
+**Relationships:** One Payer can have many HMORemittances. A remittance can be linked to the corresponding Payments record.
+
+**Business rules:**
+- Remittance references should be unique within the relevant payer.
+- A remittance is evidence of a settlement event, not evidence that every submitted claim was approved.
+- Actual cash received must be represented in Payments.
+- The remittance amount must reconcile with its linked payment amount, subject to documented differences.
+- Claim adjudication and remittance receipt must remain separate processes.
