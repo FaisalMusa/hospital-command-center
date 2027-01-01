@@ -723,3 +723,212 @@ A successful payment may be received but not yet allocated to an invoice. It is 
 - Invoice settlement rates.
 - Potential unbilled service exceptions.
 - Revenue performance by payer and department.
+
+
+# BATCH 4: HMO AND INSURANCE
+
+## 23. PAYERS
+
+**Purpose:** Stores organisations responsible for paying hospital bills.
+
+**Grain:** One row per payer organisation.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| payer_id | VARCHAR(10) | PK | No | Unique payer identifier |
+| payer_name | VARCHAR(120) | | No | Name of payer organisation |
+| payer_type | VARCHAR(30) | | No | HMO, corporate or self-pay |
+| contact_email | VARCHAR(120) | | Yes | Synthetic contact email |
+| contact_phone | VARCHAR(30) | | Yes | Synthetic contact phone |
+| is_active | BIT | | No | Whether payer arrangement is active |
+
+**Rules:**
+- payer_id must be unique.
+- Payer names must be unique within the simulated payer registry.
+- Self-pay must be represented as a payer category so financial transactions can use a consistent payer reference.
+
+---
+
+## 24. POLICIES
+
+**Purpose:** Stores patient insurance coverage arrangements.
+
+**Grain:** One row per patient insurance policy or coverage record.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| policy_id | VARCHAR(15) | PK | No | Unique policy record |
+| patient_id | VARCHAR(12) | FK | No | Covered patient |
+| payer_id | VARCHAR(10) | FK | No | Insurance organisation |
+| policy_number | VARCHAR(60) | | No | Synthetic policy number |
+| plan_name | VARCHAR(80) | | No | Insurance plan |
+| coverage_start_date | DATE | | No | Coverage start date |
+| coverage_end_date | DATE | | Yes | Coverage end date |
+| annual_limit | DECIMAL(14,2) | | Yes | Maximum annual coverage in NGN |
+| policy_status | VARCHAR(20) | | No | Active, expired, suspended or cancelled |
+
+**Relationships:**
+- patient_id references Patients.patient_id.
+- payer_id references Payers.payer_id.
+
+**Rules:**
+- Each policy must belong to a valid patient and payer.
+- Coverage end date cannot precede coverage start date.
+- Policy must be active and within its coverage period to qualify for coverage, subject to the plan's rules.
+- Policy numbers must be unique within the relevant payer.
+- A patient may have multiple policies over time or with different payers.
+
+---
+
+## 25. AUTHORISATIONS
+
+**Purpose:** Records requests for insurance approval before services are provided.
+
+**Grain:** One row per authorisation request.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| authorisation_id | VARCHAR(15) | PK | No | Unique authorisation identifier |
+| policy_id | VARCHAR(15) | FK | No | Insurance policy |
+| encounter_id | VARCHAR(15) | FK | No | Associated encounter |
+| service_order_id | VARCHAR(15) | FK | Yes | Associated service order |
+| authorisation_reference | VARCHAR(60) | | Yes | HMO approval reference |
+| request_datetime | DATETIME2(0) | | No | Request submission time |
+| decision_datetime | DATETIME2(0) | | Yes | HMO decision time |
+| requested_amount | DECIMAL(14,2) | | No | Amount requested |
+| approved_amount | DECIMAL(14,2) | | Yes | Amount approved |
+| authorisation_status | VARCHAR(20) | | No | Pending, approved, partially approved, denied or expired |
+
+**Relationships:**
+- policy_id references Policies.policy_id.
+- encounter_id references Encounters.encounter_id.
+- service_order_id references ServiceOrders.service_order_id.
+
+**Rules:**
+- Requested amount must be non-negative.
+- Approved amount cannot be negative or exceed requested amount without an explicitly documented exception.
+- Decision datetime cannot precede request datetime.
+- Not every service requires prior authorisation.
+- An authorisation is not proof that the service was performed or that the HMO paid for it.
+
+---
+
+## 26. HMO CLAIMS
+
+**Purpose:** Stores claims submitted to HMOs for reimbursement.
+
+**Grain:** One row per submitted claim.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| claim_id | VARCHAR(15) | PK | No | Unique claim identifier |
+| payer_id | VARCHAR(10) | FK | No | HMO or responsible payer |
+| policy_id | VARCHAR(15) | FK | Yes | Relevant insurance policy |
+| claim_reference | VARCHAR(60) | | No | External or internal claim reference |
+| submission_datetime | DATETIME2(0) | | No | Claim submission time |
+| claim_period_start | DATE | | No | Beginning of service period |
+| claim_period_end | DATE | | No | End of service period |
+| submitted_amount | DECIMAL(14,2) | | No | Total amount submitted |
+| claim_status | VARCHAR(25) | | No | Draft, submitted, processing, adjudicated or withdrawn |
+
+**Relationships:**
+- payer_id references Payers.payer_id.
+- policy_id references Policies.policy_id.
+
+**Rules:**
+- Every claim must have a valid payer.
+- Claim period end cannot precede claim period start.
+- Submitted amount must reconcile with its claim lines.
+- Claim reference must be unique within the relevant payer.
+- A claim may contain multiple invoice lines.
+- Claims withdrawn before adjudication must not be included in the adjudicated-claim denial-rate denominator.
+
+---
+
+## 27. CLAIM LINES
+
+**Purpose:** Records individual invoice charges submitted to an HMO.
+
+**Grain:** One row per invoice charge submitted within a claim.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| claim_line_id | VARCHAR(15) | PK | No | Unique claim line |
+| claim_id | VARCHAR(15) | FK | No | Parent claim |
+| invoice_line_id | VARCHAR(15) | FK | No | Original hospital invoice line |
+| claimed_amount | DECIMAL(14,2) | | No | Amount submitted for reimbursement |
+| claim_line_status | VARCHAR(20) | | No | Submitted, adjudicated, withdrawn or pending |
+
+**Relationships:**
+- claim_id references HMOClaims.claim_id.
+- invoice_line_id references InvoiceLines.invoice_line_id.
+
+**Rules:**
+- Every claim line must reference a valid claim and invoice line.
+- Claimed amount must be non-negative.
+- A submitted invoice line must be traceable to its original hospital charge.
+- The same invoice line may be claimed more than once only where a documented resubmission or correction process permits it.
+- Total claimed amounts must reconcile to the claim header amount.
+
+---
+
+## 28. CLAIM ADJUDICATIONS
+
+**Purpose:** Records the HMO's decisions on individual submitted claim lines.
+
+**Grain:** One row per adjudication decision or adjustment event on a claim line.
+
+| Column | SQL Server Type | Key | Null? | Description |
+|---|---|---|---|---|
+| adjudication_id | VARCHAR(15) | PK | No | Unique adjudication record |
+| claim_line_id | VARCHAR(15) | FK | No | Associated claim line |
+| adjudication_datetime | DATETIME2(0) | | No | Date and time of decision |
+| decision_status | VARCHAR(20) | | No | Approved, partially approved or denied |
+| approved_amount | DECIMAL(14,2) | | No | Amount approved by HMO |
+| denied_amount | DECIMAL(14,2) | | No | Amount denied by HMO |
+| denial_reason_code | VARCHAR(30) | | Yes | Reason code for denial |
+| adjudication_notes | VARCHAR(250) | | Yes | Explanation or adjustment note |
+
+**Relationship:**
+- claim_line_id references ClaimLines.claim_line_id.
+
+**Rules:**
+- Approved and denied amounts must be non-negative.
+- Approved amount plus denied amount must reconcile with the adjudicated amount for that event.
+- A claim line may have multiple adjudication records where corrections, appeals or resubmissions occur.
+- The latest valid adjudication decision must be distinguishable from earlier decisions.
+- Denied amounts must not automatically be classified as permanent losses.
+- Pending claim lines must not be counted as adjudicated denials.
+
+---
+
+## 29. HMO REIMBURSEMENT DESIGN NOTE
+
+Actual HMO reimbursement must be recorded as a successful payment in the Payments table.
+
+The payment should be allocated to the appropriate invoice or invoices through PaymentAllocations.
+
+This allows us to distinguish:
+
+1. Amount submitted to the HMO.
+2. Amount approved by the HMO.
+3. Amount denied by the HMO.
+4. Amount actually received by the hospital.
+5. Amount still outstanding.
+
+An approved claim that has not been paid remains an outstanding reimbursement obligation, not cash collected.
+
+---
+
+## Batch 4 Completion
+
+**Tables documented:** 28 of 37.
+
+**Key analytical opportunities:**
+- HMO claims submitted.
+- Claim approval rate.
+- Claim denial rate.
+- HMO underpayment.
+- Outstanding approved claims.
+- Claims processing time.
+- Reimbursement performance by payer.
